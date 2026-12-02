@@ -790,9 +790,32 @@ details summary::-webkit-details-marker{display:none;}
       <button class="btn-add" onclick="addStudent()">+</button>
     </div>
     <div style="margin-top:.75rem;font-size:.78rem;color:var(--text-muted);font-weight:600;">💡 Vale la lista de Séneca («Apellidos, Nombre») o «Nombre Apellidos». Si dos coinciden, se añade la inicial del segundo apellido (LAM) o un número. Toca unas siglas para quitarlas.</div>
+    <div id="nomBox" style="margin-top:1rem;padding:.85rem 1rem;border:2px dashed #c7d7f5;border-radius:var(--radius-sm);background:#f5f9ff;">
+      <div style="font-weight:800;margin-bottom:.35rem;">📇 Nombres en este dispositivo <span id="nomEstado" style="font-weight:600;color:var(--text-muted);font-size:.8rem;"></span></div>
+      <div style="font-size:.8rem;color:var(--text-muted);margin-bottom:.6rem;">Para el ordenador o la tablet del cole donde se pasa el cuestionario: los niños verán «AG · Ana». Los nombres no se suben a la nube.</div>
+      <div style="display:flex;flex-wrap:wrap;gap:.5rem;">
+        <button class="btn-sm" style="background:var(--primary);color:white;" onclick="cvNomAbrir()">📋 Cargar nombres</button>
+        <button class="btn-sm" style="background:#f97316;color:white;" onclick="cvHojaSiglas()">🖨️ Hoja de siglas</button>
+        <button class="btn-sm" style="background:var(--bg);color:var(--text-secondary);border:1.5px solid var(--border);" onclick="cvNomBorrar()">🧹 Quitar nombres</button>
+      </div>
+    </div>
     <div class="modal-btns">
       <button class="btn-sm" style="background:var(--bg);color:var(--text-secondary);border:1.5px solid var(--border);" onclick="closeManage()">Cancelar</button>
       <button class="btn-sm" style="background:var(--primary);color:white;" onclick="saveManage()">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL NOMBRES (solo en este dispositivo) -->
+<div id="nomModal" class="modal-overlay hidden">
+  <div class="modal" style="max-width:560px;">
+    <h3>📋 Cargar nombres · <span id="nomClase"></span></h3>
+    <p>Pega la lista de la clase desde Séneca, un alumno por línea («Apellidos, Nombre»). La app busca las siglas de cada uno en la lista de la clase. <b>Los nombres se quedan solo en este dispositivo.</b></p>
+    <textarea id="nomInput" rows="7" style="width:100%;padding:.75rem 1rem;border:2px solid var(--border);border-radius:var(--radius-sm);font-family:inherit;font-size:.92rem;" oninput="cvNomPrevia()" placeholder="García López, Ana&#10;Martín Ruiz, Pablo&#10;…"></textarea>
+    <div id="nomPrevia" style="margin-top:.75rem;max-height:260px;overflow:auto;font-size:.85rem;"></div>
+    <div class="modal-btns">
+      <button class="btn-sm" style="background:var(--bg);color:var(--text-secondary);border:1.5px solid var(--border);" onclick="document.getElementById('nomModal').classList.add('hidden')">Cancelar</button>
+      <button class="btn-sm" id="nomOk" style="background:var(--primary);color:white;" onclick="cvNomGuardar()" disabled>Guardar en este dispositivo</button>
     </div>
   </div>
 </div>
@@ -1173,7 +1196,7 @@ function renderQ(){
     others.forEach(peer=>{
       const isSel=selected.includes(peer)?'selected':'';
       const safe=peer.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
-      html+=`<div class="peer-chip ${isSel}" onclick="togglePeer('${q.id}','${safe}',${q.max})">${cvVer(peer,curClass)}</div>`;
+      html+=`<div class="peer-chip ${isSel}" onclick="togglePeer('${q.id}','${safe}',${q.max})">${esc0(cvVer(peer,curClass,true))}</div>`;
     });
     html+='</div>';
   }
@@ -2689,6 +2712,7 @@ function renderManageTags(){
   if(manageList.length===0){el.innerHTML='<span style="color:var(--text-muted);font-size:.85rem;font-weight:600">No hay alumnos añadidos</span>';return;}
   const cls=document.getElementById('manageClass').value;
   el.innerHTML=manageList.map((s,i)=>`<div class="tag" onclick="removeStudent(${i})">${esc0(cvVer(s,cls))}</div>`).join('');
+  cvNomEstado();
 }
 
 function addStudent(){
@@ -2707,6 +2731,68 @@ function addStudent(){
   cvGuardarNomLocal(YEAR+'_'+cls,loc);
   input.value='';
   renderManageTags();
+}
+
+// ── Nombres solo en este dispositivo: cargar desde Séneca, hoja de siglas y borrar ──
+let _nomPlan=null;
+function cvNomClase(){ return document.getElementById('manageClass').value; }
+function cvNomEstado(){
+  const el=document.getElementById('nomEstado'); if(!el) return;
+  const loc=cvNomLocal(YEAR+'_'+cvNomClase()), n=manageList.filter(s=>loc[s]).length;
+  el.textContent=n?'· '+n+' de '+manageList.length+' con nombre':'· ninguno todavía';
+}
+function cvNomAbrir(){
+  if(!manageList.length){ showToast('Esta clase aún no tiene alumnado','warning'); return; }
+  document.getElementById('nomClase').textContent=cvNomClase()+'º';
+  document.getElementById('nomInput').value=''; document.getElementById('nomPrevia').innerHTML='';
+  document.getElementById('nomOk').disabled=true; _nomPlan=null;
+  document.getElementById('nomModal').classList.remove('hidden');
+  setTimeout(()=>document.getElementById('nomInput').focus(),100);
+}
+function cvNomPrevia(){
+  const lineas=document.getElementById('nomInput').value.split(/\n+/).map(t=>t.trim().replace(/^\d+[.)-]?\s*/,'').replace(/\t+/g,' ')).filter(Boolean);
+  const porNum=manageList.every(s=>/^Alumno \d+$/.test(s));   // listas antiguas «Alumno N»: se emparejan por orden
+  const usadas=new Set(), plan=[], sinSitio=[];
+  lineas.forEach((n,i)=>{
+    const id=porNum?manageList[i]:cvSigla(n,usadas);
+    if(id&&manageList.includes(id)) plan.push([id,n]); else sinSitio.push([porNum?'—':id,n]);
+  });
+  const faltan=manageList.filter(s=>!plan.some(p=>p[0]===s));
+  let h='<table style="width:100%;border-collapse:collapse">'+plan.map(([s,n])=>'<tr><td style="padding:3px 6px;font-weight:800;color:var(--primary)">'+esc0(s)+'</td><td style="padding:3px 6px">'+esc0(n)+'</td><td>✅</td></tr>').join('')+
+    sinSitio.map(([s,n])=>'<tr style="background:#fff4e6"><td style="padding:3px 6px;font-weight:800">'+esc0(s)+'</td><td style="padding:3px 6px">'+esc0(n)+'</td><td title="No está en la lista de la clase">⚠️</td></tr>').join('')+'</table>';
+  if(sinSitio.length) h+='<p style="color:#b45309;font-weight:700;margin-top:.5rem">⚠️ '+sinSitio.length+' sin emparejar: no están en la lista de la clase (¿alta nueva?). Añádelos arriba antes.</p>';
+  if(faltan.length&&lineas.length) h+='<p style="color:var(--text-muted);font-weight:700;margin-top:.3rem">Sin nombre: '+faltan.map(esc0).join(', ')+'</p>';
+  if(porNum&&lineas.length) h+='<p style="color:#b45309;font-weight:700;margin-top:.3rem">Esta clase está como «Alumno 1, 2…»: se emparejan por el orden de la lista. Pégala en el mismo orden.</p>';
+  document.getElementById('nomPrevia').innerHTML=lineas.length?h:'';
+  _nomPlan=plan; document.getElementById('nomOk').disabled=!plan.length;
+}
+function cvNomGuardar(){
+  if(!_nomPlan||!_nomPlan.length) return;
+  const key=YEAR+'_'+cvNomClase(), loc=cvNomLocal(key);
+  _nomPlan.forEach(([s,n])=>loc[s]=n); cvGuardarNomLocal(key,loc);
+  document.getElementById('nomModal').classList.add('hidden');
+  renderManageTags(); cvNomEstado();
+  showToast('✅ '+_nomPlan.length+' nombres guardados en este dispositivo','success');
+}
+function cvNomBorrar(){
+  const key=YEAR+'_'+cvNomClase();
+  if(!Object.keys(cvNomLocal(key)).length){ showToast('Este dispositivo no tiene nombres de esta clase','warning'); return; }
+  if(!confirm('¿Quitar de este dispositivo los nombres de '+cvNomClase()+'º? En la app solo quedarán las siglas.')) return;
+  try{ localStorage.removeItem('cv_nom_'+key); }catch(e){}
+  renderManageTags(); cvNomEstado(); showToast('🧹 Nombres quitados de este dispositivo','success');
+}
+function cvHojaSiglas(){
+  const cls=cvNomClase(), loc=cvNomLocal(YEAR+'_'+cls);
+  if(!manageList.length){ showToast('Esta clase aún no tiene alumnado','warning'); return; }
+  if(!manageList.some(s=>loc[s])){ showToast('Primero «Cargar nombres» en este dispositivo','warning'); return; }
+  const filas=manageList.map((s,i)=>'<tr><td>'+(i+1)+'</td><td class="s">'+esc0(s)+'</td><td>'+esc0(loc[s]||'')+'</td></tr>').join('');
+  const w=window.open('','_blank'); if(!w){ showToast('Permite las ventanas emergentes','error'); return; }
+  w.document.write('<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Hoja de siglas '+cls+'º</title><style>@page{size:A4;margin:14mm}body{font-family:Nunito,Arial,sans-serif;color:#111}h1{font-size:18pt;margin:0 0 4px}p{margin:0 0 12px;font-size:10pt;color:#444}table{width:100%;border-collapse:collapse}td,th{border:1px solid #999;padding:6px 10px;font-size:12pt;text-align:left}th{background:#e8eefc}td.s{font-weight:800;font-size:14pt;color:#1e5fcc;width:90px}td:first-child,th:first-child{width:40px;text-align:center}.aviso{margin-top:14px;font-weight:700;font-size:10pt;border:2px solid #f97316;padding:8px 10px;border-radius:8px}@media print{.bar{display:none}}</style></head><body>'+
+    '<div class="bar" style="text-align:center;margin-bottom:10px"><button onclick="print()" style="font-size:15px;padding:8px 14px">🖨️ Imprimir</button></div>'+
+    '<h1>Convivencia+ · Hoja de siglas · '+cls+'º</h1><p>'+esc0(SCHOOL||'')+' · Curso '+esc0(YEAR)+' · Para pasar el cuestionario.</p>'+
+    '<table><tr><th>Nº</th><th>Siglas</th><th>Alumno/a</th></tr>'+filas+'</table>'+
+    '<div class="aviso">🔒 Documento con datos del alumnado: solo para la sesión del cuestionario. Recógelo al terminar y destrúyelo o guárdalo en Dirección.</div></body></html>');
+  w.document.close();
 }
 
 function removeStudent(i){manageList.splice(i,1);renderManageTags();}
@@ -3181,13 +3267,13 @@ window.addEventListener('DOMContentLoaded',()=>{
 <script>
 // ── Aviso de novedades (una sola vez en cada dispositivo) ──
 (function(){
-  const ID='convivencia-nov-2026-12-02-enero';
+  const ID='convivencia-nov-2026-12-02-nombres';
   if(/[?&]demo\b/.test(location.search)) return;
   try{ if(localStorage.getItem(ID)) return; }catch(e){ return; }
   const d=document.createElement('div');
   d.setAttribute('role','dialog'); d.setAttribute('aria-label','Novedades');
   d.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:16px';
-  d.innerHTML='<div style="background:#fff;max-width:420px;width:100%;border-radius:16px;padding:22px;font-family:inherit;box-shadow:0 20px 50px rgba(0,0,0,.25)"><div style="font-weight:800;font-size:1.2rem;margin-bottom:8px">🆕 Novedades</div><p style="margin:0 0 14px;line-height:1.5">El cuestionario de este curso se pasa en <b>enero</b>: la sesión «Noviembre» pasa a llamarse <b>«Enero»</b>.</p><button style="width:100%;padding:12px;border:0;border-radius:10px;background:#4f46e5;color:#fff;font-weight:800;font-size:1rem;cursor:pointer">Entendido</button></div>';
+  d.innerHTML='<div style="background:#fff;max-width:420px;width:100%;border-radius:16px;padding:22px;font-family:inherit;box-shadow:0 20px 50px rgba(0,0,0,.25)"><div style="font-weight:800;font-size:1.2rem;margin-bottom:8px">🆕 Novedades</div><p style="margin:0 0 14px;line-height:1.5">En <b>Gestionar alumnos</b>: carga los nombres <b>solo en este dispositivo</b> (los niños verán «AG · Ana») e imprime la <b>hoja de siglas</b> de la clase. Además, la sesión «Noviembre» pasa a ser <b>«Enero»</b>.</p><button style="width:100%;padding:12px;border:0;border-radius:10px;background:#4f46e5;color:#fff;font-weight:800;font-size:1rem;cursor:pointer">Entendido</button></div>';
   d.querySelector('button').onclick=()=>{ try{localStorage.setItem(ID,'1');}catch(e){} d.remove(); };
   document.addEventListener('DOMContentLoaded',()=>document.body.appendChild(d));
   if(document.readyState!=='loading') document.body.appendChild(d);
